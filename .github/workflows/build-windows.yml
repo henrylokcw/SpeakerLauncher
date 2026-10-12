@@ -1,4 +1,3 @@
-# Clones modrinth/code, overlays SpeakerLauncher files, builds Windows installer.
 name: Build SpeakerLauncher Windows
 
 on:
@@ -36,22 +35,19 @@ jobs:
               cp -a "$dir"/. ../code/"$dir"/
             fi
           done
-          # Ensure package names stay compatible with turbo filters
           python - << 'PY'
           import json, pathlib
-          for rel in ["apps/app/package.json", "apps/app-frontend/package.json"]:
+          for rel, name in [
+              ("apps/app/package.json", "@modrinth/app"),
+              ("apps/app-frontend/package.json", "@modrinth/app-frontend"),
+          ]:
               p = pathlib.Path("../code") / rel
-              if not p.exists():
-                  continue
-              data = json.loads(p.read_text(encoding="utf-8"))
-              if "app-frontend" in rel:
-                  data["name"] = "@modrinth/app-frontend"
-              else:
-                  data["name"] = "@modrinth/app"
-              p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-              print(rel, "name=", data["name"])
+              if p.exists():
+                  data = json.loads(p.read_text(encoding="utf-8"))
+                  data["name"] = name
+                  p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+                  print(rel, "->", name)
           PY
-          echo "Overlay complete"
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -86,7 +82,7 @@ jobs:
             touch packages/app-lib/.env
           fi
 
-      - name: Force SpeakerLauncher identity (product name only — keep package name)
+      - name: Force SpeakerLauncher product identity
         working-directory: code
         shell: bash
         run: |
@@ -106,26 +102,22 @@ jobs:
           print("OK", data["productName"], data["identifier"])
           PY
 
-      - name: Verify package filter
-        working-directory: code
-        shell: bash
-        run: |
-          pnpm ls --depth -1 --filter @modrinth/app
-          pnpm ls --depth -1 --filter @modrinth/app-frontend
-
-      - name: Build frontend + Tauri Windows NSIS installer
+      - name: Generate i18n coverage file
         working-directory: code
         shell: bash
         run: |
           set -e
-          # Build app-frontend first, then tauri (same as upstream turbo path)
-          pnpm --filter=@modrinth/app-frontend run build
-          cd apps/app
-          if [ -f tauri-release.conf.json ]; then
-            pnpm exec tauri build --config tauri-release.conf.json --bundles nsis
-          else
-            pnpm exec tauri build --bundles nsis
-          fi
+          pnpm i18n:coverage
+          test -f packages/ui/src/layouts/wrapped/settings/language-settings/language-settings-coverage.generated.ts
+          echo "i18n coverage file generated"
+
+      - name: Build app (frontend + Tauri NSIS)
+        working-directory: code
+        shell: bash
+        run: |
+          set -e
+          # Upstream script: turbo run build --filter=@modrinth/app
+          pnpm app:build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ''
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
@@ -137,11 +129,13 @@ jobs:
           set -e
           mkdir -p dist-out
           find . -type f -path '*/bundle/nsis/*' \( -name '*.exe' -o -name '*.nsis.zip' \) -print -exec cp -v {} dist-out/ \;
+          # Also catch SpearkerLauncher / Modrinth App naming
+          find . -type f \( -name '*setup.exe' -o -name '*Setup.exe' \) -path '*/release/*' -print -exec cp -v {} dist-out/ \; || true
           echo "=== dist-out ==="
           ls -la dist-out
           if [ -z "$(ls -A dist-out 2>/dev/null)" ]; then
-            echo "ERROR: no installer produced. Searching for any .exe:"
-            find . -type f -name '*.exe' 2>/dev/null | head -50
+            echo "ERROR: no installer found. Listing exe files:"
+            find . -type f -name '*.exe' 2>/dev/null | head -80
             exit 1
           fi
 

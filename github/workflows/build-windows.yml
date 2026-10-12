@@ -1,0 +1,153 @@
+# Clones modrinth/code, overlays SpeakerLauncher files, builds Windows installer.
+name: Build SpeakerLauncher Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    name: Build Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout this repo (SpeakerLauncher patch)
+        uses: actions/checkout@v4
+        with:
+          path: patch
+
+      - name: Clone official Modrinth monorepo
+        uses: actions/checkout@v4
+        with:
+          repository: modrinth/code
+          path: code
+          fetch-depth: 1
+
+      - name: Overlay SpeakerLauncher files onto monorepo
+        shell: bash
+        run: |
+          set -e
+          cd patch
+          for dir in apps packages; do
+            if [ -d "$dir" ]; then
+              echo "Overlaying $dir ..."
+              cp -a "$dir"/. ../code/"$dir"/
+            fi
+          done
+          # Ensure package names stay compatible with turbo filters
+          python - << 'PY'
+          import json, pathlib
+          for rel in ["apps/app/package.json", "apps/app-frontend/package.json"]:
+              p = pathlib.Path("../code") / rel
+              if not p.exists():
+                  continue
+              data = json.loads(p.read_text(encoding="utf-8"))
+              if "app-frontend" in rel:
+                  data["name"] = "@modrinth/app-frontend"
+              else:
+                  data["name"] = "@modrinth/app"
+              p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+              print(rel, "name=", data["name"])
+          PY
+          echo "Overlay complete"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack (pnpm)
+        run: corepack enable
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'code -> code/target'
+
+      - name: Install JS dependencies
+        working-directory: code
+        shell: bash
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Prepare env file
+        working-directory: code
+        shell: bash
+        run: |
+          if [ -f packages/app-lib/.env.prod ]; then
+            cp packages/app-lib/.env.prod packages/app-lib/.env
+          elif [ -f packages/app-lib/.env.staging ]; then
+            cp packages/app-lib/.env.staging packages/app-lib/.env
+          else
+            touch packages/app-lib/.env
+          fi
+
+      - name: Force SpeakerLauncher identity (product name only — keep package name)
+        working-directory: code
+        shell: bash
+        run: |
+          python - << 'PY'
+          import json, pathlib
+          p = pathlib.Path("apps/app/tauri.conf.json")
+          data = json.loads(p.read_text(encoding="utf-8"))
+          data["productName"] = "SpeakerLauncher"
+          data["mainBinaryName"] = "SpeakerLauncher"
+          data["identifier"] = "com.speakerlauncher.SpeakerLauncher"
+          if "app" in data and "windows" in data["app"]:
+              for w in data["app"]["windows"]:
+                  w["title"] = "SpeakerLauncher"
+          if "plugins" in data and "deep-link" in data["plugins"]:
+              data["plugins"]["deep-link"]["desktop"]["schemes"] = ["speakerlauncher"]
+          p.write_text(json.dumps(data, indent="\t") + "\n", encoding="utf-8")
+          print("OK", data["productName"], data["identifier"])
+          PY
+
+      - name: Verify package filter
+        working-directory: code
+        shell: bash
+        run: |
+          pnpm ls --depth -1 --filter @modrinth/app
+          pnpm ls --depth -1 --filter @modrinth/app-frontend
+
+      - name: Build frontend + Tauri Windows NSIS installer
+        working-directory: code
+        shell: bash
+        run: |
+          set -e
+          # Build app-frontend first, then tauri (same as upstream turbo path)
+          pnpm --filter=@modrinth/app-frontend run build
+          cd apps/app
+          if [ -f tauri-release.conf.json ]; then
+            pnpm exec tauri build --config tauri-release.conf.json --bundles nsis
+          else
+            pnpm exec tauri build --bundles nsis
+          fi
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+
+      - name: Collect installer
+        working-directory: code
+        shell: bash
+        run: |
+          set -e
+          mkdir -p dist-out
+          find . -type f -path '*/bundle/nsis/*' \( -name '*.exe' -o -name '*.nsis.zip' \) -print -exec cp -v {} dist-out/ \;
+          echo "=== dist-out ==="
+          ls -la dist-out
+          if [ -z "$(ls -A dist-out 2>/dev/null)" ]; then
+            echo "ERROR: no installer produced. Searching for any .exe:"
+            find . -type f -name '*.exe' 2>/dev/null | head -50
+            exit 1
+          fi
+
+      - name: Upload SpeakerLauncher installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeakerLauncher-Windows
+          path: code/dist-out/*
+          retention-days: 14

@@ -4,8 +4,7 @@ import {
 		LanguagesIcon,
 	LightBulbIcon,
 	MicrochipIcon,
-	ModrinthIcon,
-	PaintbrushIcon,
+		PaintbrushIcon,
 	RefreshCwIcon,
 	Settings2Icon,
 	ShieldIcon,
@@ -358,11 +357,11 @@ const messages = defineMessages({
 						}"
 						@click="devModeCount"
 					>
-						<ModrinthIcon aria-hidden="true" class="w-6 h-6" />
+						<span class="text-lg font-bold leading-none">SL</span>
 					</button>
 					<div v-if="appInfo" class="max-w-[200px]">
 						<p class="m-0">
-							{{ formatMessage(messages.appVersion, { version: appInfo.version }) }}
+							SpeakerLauncher {{ appInfo.version }}
 						</p>
 						<p class="m-0">
 							<span v-if="appInfo.osPlatform === 'macos'">{{ formatMessage(messages.macos) }}</span>

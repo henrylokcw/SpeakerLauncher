@@ -59,7 +59,7 @@ async function cfFetch<T>(path: string, params?: Record<string, string | number 
 	const key = getApiKey()
 	if (!key) {
 		throw new Error(
-			'CurseForge API key missing. Set VITE_CURSEFORGE_API_KEY in your environment. Get a key at https://console.curseforge.com/',
+			'CurseForge needs an API key. Create a free key at https://console.curseforge.com/ then set VITE_CURSEFORGE_API_KEY as a GitHub Actions secret and rebuild.',
 		)
 	}
 	const url = new URL(CF_BASE + path)

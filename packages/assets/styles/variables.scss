@@ -521,3 +521,23 @@ html.speaker-accent-custom {
 .speaker-accent-custom .bg-brand * {
 	color: inherit !important;
 }
+
+
+/* SpeakerLauncher: remove heavy separator bars in discover filters / side panels */
+.browse-sidebar,
+[class*='BrowseSidebar'],
+.sidebar-default-content {
+	border-color: transparent !important;
+}
+.app-sidebar {
+	border-left-color: color-mix(in srgb, var(--color-bg-raised) 80%, transparent) !important;
+	border-left-width: 1px;
+}
+/* Kill leftover ad spacer / black strip under sidebar */
+.app-sidebar-scrollable {
+	padding-bottom: 0 !important;
+}
+.app-sidebar.has-plus::after,
+.app-sidebar::after {
+	display: none !important;
+}

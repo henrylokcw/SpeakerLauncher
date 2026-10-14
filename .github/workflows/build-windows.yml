@@ -7,6 +7,8 @@ jobs:
   build:
     name: Build Windows
     runs-on: windows-latest
+    env:
+      VITE_CURSEFORGE_API_KEY: ${{ secrets.VITE_CURSEFORGE_API_KEY }}
     timeout-minutes: 150
 
     steps:
@@ -31,6 +33,25 @@ jobs:
             [ -d "$dir" ] && cp -a "$dir"/. ../code/"$dir"/
           done
           echo "Overlay done"
+
+      - name: Write frontend env for CurseForge
+        working-directory: code
+        shell: bash
+        env:
+          VITE_CURSEFORGE_API_KEY: ${{ secrets.VITE_CURSEFORGE_API_KEY }}
+        run: |
+          set -e
+          if [ -z "$VITE_CURSEFORGE_API_KEY" ]; then
+            echo "::warning::VITE_CURSEFORGE_API_KEY secret is empty — CurseForge will not work. Add it under Settings → Secrets and variables → Actions."
+          else
+            echo "CurseForge API key secret is present (length ${#VITE_CURSEFORGE_API_KEY})"
+          fi
+          # Vite reads .env from the package being built
+          printf 'VITE_CURSEFORGE_API_KEY=%s\n' "$VITE_CURSEFORGE_API_KEY" > apps/app-frontend/.env
+          printf 'VITE_CURSEFORGE_API_KEY=%s\n' "$VITE_CURSEFORGE_API_KEY" >> apps/app-frontend/.env.production
+          # Also root for monorepo tools
+          printf 'VITE_CURSEFORGE_API_KEY=%s\n' "$VITE_CURSEFORGE_API_KEY" > .env
+          echo "Wrote VITE_CURSEFORGE_API_KEY into apps/app-frontend/.env"
 
       - name: Setup Node
         uses: actions/setup-node@v4

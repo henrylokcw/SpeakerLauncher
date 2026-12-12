@@ -233,6 +233,12 @@ jobs:
             patchelf \
             rpm
 
+      - name: Setup Java 17 (for modrinth-sandbox Gradle build)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -243,8 +249,11 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust_targets }}
+
+      - name: Add macOS universal Rust targets
+        if: matrix.platform == 'macos'
+        working-directory: code
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2

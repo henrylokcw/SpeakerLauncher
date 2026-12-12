@@ -32,6 +32,8 @@
 	--color-orange-900: #6e2d19;
 	--color-orange-950: #3f1509;
 	--color-orange: var(--color-orange-500);
+	--color-yellow: #a16207;
+	--color-yellow-bg: rgba(161, 98, 7, 0.1);
 
 	--color-green-50: #eefff6;
 	--color-green-100: #d7ffeb;
@@ -97,6 +99,10 @@
 
 	--color-button-bg: var(--surface-4);
 	--color-button-border: rgba(161, 161, 161, 0.35);
+	--color-checkbox-bg: var(--surface-4);
+	--color-avatar-outline: rgb(0 0 0 / 10%);
+	--color-skin-card-shade: rgba(37, 39, 45, 0.05);
+	--skin-nametag-background-opacity: 0.05;
 	--color-scrollbar: #96a2b0;
 
 	--color-divider: var(--surface-5);
@@ -123,7 +129,6 @@
 	--color-brand: var(--color-gray-600);
 	--color-brand-highlight: var(--color-gray-200);
 	--color-brand-shadow: rgba(89, 91, 97, 0.7);
-	/* SpeakerLauncher: default brand = grey in light mode */
 
 	--shadow-inset-lg: inset 0px -2px 2px hsla(221, 39%, 91%, 0.1);
 	--shadow-inset: inset 0px -2px 2px hsla(221, 39%, 91%, 0.05);
@@ -138,7 +143,7 @@
 		hsla(0, 0%, 0%, 0) 0px 0px 0px 0px, hsla(0, 0%, 0%, 0) 0px 0px 0px 0px,
 		hsla(0, 0%, 0%, 0.1) 0px 4px 6px -1px, hsla(0, 0%, 0%, 0.1) 0px 2px 4px -1px;
 
-	--shadow-card: rgba(50, 50, 100, 0.1) 0px 2px 4px 0px;
+	--shadow-card: rgba(50, 50, 100, 0.1) 0px 1px 3px 0px, rgba(50, 50, 100, 0.2) 0px 1px 2px 0px;
 
 	--brand-gradient-bg: linear-gradient(
 		0deg,
@@ -264,6 +269,8 @@ html {
 	--color-orange-900: #7e3110;
 	--color-orange-950: #441606;
 	--color-orange: var(--color-orange-400);
+	--color-yellow: #facc15;
+	--color-yellow-bg: rgba(250, 204, 21, 0.2);
 
 	--color-green-50: #effef5;
 	--color-green-100: #dafee8;
@@ -329,6 +336,10 @@ html {
 
 	--color-button-bg: var(--surface-4);
 	--color-button-border: rgba(193, 190, 209, 0.12);
+	--color-checkbox-bg: var(--surface-2);
+	--color-avatar-outline: rgb(255 255 255 / 15%);
+	--color-skin-card-shade: rgba(37, 39, 45, 0.2);
+	--skin-nametag-background-opacity: 0.2;
 	--color-scrollbar: var(--surface-5);
 
 	--color-divider: var(--color-button-bg);
@@ -352,10 +363,9 @@ html {
 	--color-blue-bg: rgba(79, 156, 255, 0.2);
 	--color-purple-bg: rgba(199, 138, 255, 0.2);
 
-	--color-brand: #ffffff;
-	--color-brand-highlight: rgba(255, 255, 255, 0.2);
-	--color-brand-shadow: rgba(255, 255, 255, 0.35);
-	/* SpeakerLauncher: default brand = white in dark mode */
+	--color-brand: #c8cdd8;
+	--color-brand-highlight: rgba(200, 205, 216, 0.22);
+	--color-brand-shadow: rgba(200, 205, 216, 0.55);
 
 	--shadow-inset-lg: inset 0px -2px 2px hsla(221, 39%, 11%, 0.1);
 	--shadow-inset: inset 0px -2px 2px hsla(221, 39%, 11%, 0.05);
@@ -380,7 +390,7 @@ html {
 
 	--color-gradient-button-bg: linear-gradient(180deg, #3a3d47 0%, #33363d 100%);
 
-	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, #ffffff 100%);
+	--loading-bar-gradient: linear-gradient(to right, var(--color-brand) 0%, var(--color-brand-highlight) 100%);
 
 	--splash-tint-top: rgba(66, 131, 92, 0.275);
 	--splash-tint-bottom: rgba(17, 35, 43, 0.5);
@@ -417,7 +427,8 @@ html {
 	--surface-2-5: #0c0d11;
 	--surface-3: #101013;
 	--surface-4: #1b1b20;
-	--surface-5: #25262b;
+	--surface-5: #35363c;
+	--color-checkbox-bg: var(--surface-4);
 
 	--color-ad: #0d1828;
 
@@ -433,11 +444,13 @@ html {
 	);
 
 	--color-gradient-button-bg: linear-gradient(180deg, #1b1b20 0%, #25262b 100%);
+	--color-avatar-outline: rgb(255 255 255 / 5%);
 }
 
 .retro-mode {
 	@extend .dark-mode;
 	--surface-1: #191917;
+	--surface-1-5: #11110e;
 	--surface-2: rgb(22, 22, 21);
 	--surface-2-5: #3a3c3e;
 	--surface-3: #232421;
@@ -451,8 +464,8 @@ html {
 	--color-text-default: #c3c4b3;
 	--color-text-tertiary: #9b9e98;
 
-	--color-brand: #a0a0a0;
-	--color-brand-highlight: #555555;
+	--color-brand: #4d9227;
+	--color-brand-highlight: #25421e;
 	--color-accent-contrast: #ffffff;
 	--color-ad: var(--color-brand-highlight);
 	--color-ad-raised: var(--color-brand);
@@ -474,70 +487,4 @@ html {
 	--color-gray-highlight: rgba(113, 128, 150, 0.25);
 
 	--brand-gradient-strong-bg: #3a3b38;
-}
-
-
-/* ========== SpeakerLauncher accent color system ========== */
-:root {
-	--speaker-accent: var(--color-brand);
-	--speaker-accent-contrast: var(--color-accent-contrast);
-}
-html.speaker-accent-custom {
-	--color-brand: var(--speaker-accent);
-	--color-brand-highlight: color-mix(in srgb, var(--speaker-accent) 25%, transparent);
-	--color-brand-shadow: color-mix(in srgb, var(--speaker-accent) 50%, transparent);
-	--color-button-bg-selected: var(--speaker-accent);
-}
-
-
-/* SpeakerLauncher: ensure selected nav/menu text is always readable on accent */
-.speaker-accent-custom {
-	--color-button-text-selected: var(--color-accent-contrast) !important;
-	--color-button-bg-selected: var(--color-brand) !important;
-}
-
-/* Selected settings sidebar / nav item */
-.speaker-accent-custom [aria-current='page'],
-.speaker-accent-custom .router-link-active,
-.speaker-accent-custom .nav-link.router-link-active,
-.speaker-accent-custom button[aria-pressed='true'] {
-	color: var(--color-accent-contrast) !important;
-}
-
-
-/* SpeakerLauncher: selected chips / segmented controls must stay readable */
-.speaker-accent-custom {
-	--color-button-bg-selected: var(--color-brand) !important;
-	--color-button-text-selected: var(--color-accent-contrast) !important;
-}
-
-/* Selected pill / chip inside create-instance and filters */
-.speaker-accent-custom button[aria-pressed='true'],
-.speaker-accent-custom [role='radio'][aria-checked='true'],
-.speaker-accent-custom .bg-brand {
-	background-color: var(--color-brand) !important;
-	color: var(--color-accent-contrast) !important;
-}
-.speaker-accent-custom .bg-brand * {
-	color: inherit !important;
-}
-
-
-/* SpeakerLauncher: remove heavy separator bars in discover filters / side panels */
-.browse-sidebar,
-[class*='BrowseSidebar'],
-.sidebar-default-content {
-	border-color: transparent !important;
-}
-.app-sidebar {
-	border-left-color: color-mix(in srgb, var(--color-bg-raised) 80%, transparent) !important;
-	border-left-width: 1px;
-}
-/* Kill leftover ad spacer / black strip under sidebar */
-.app-sidebar-scrollable {
-	padding-bottom: 0 !important;
-}
-.app-sidebar.has-plus::after,
-.app-sidebar::after {
-	display: none !important;
 }

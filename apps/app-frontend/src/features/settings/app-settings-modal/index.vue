@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import {
+	CodeIcon,
 	CoffeeIcon,
-		LanguagesIcon,
+	EyeOffIcon,
+	GaugeIcon,
+	HeartHandshakeIcon,
+	LanguagesIcon,
 	LightBulbIcon,
-	MicrochipIcon,
-		PaintbrushIcon,
+	ModrinthIcon,
+	PaintbrushIcon,
 	RefreshCwIcon,
 	Settings2Icon,
 	ShieldIcon,
 	ToggleRightIcon,
 	UserIcon,
+	WindowIcon,
+	WrenchIcon,
 } from '@modrinth/assets'
 import {
 	commonMessages,
@@ -19,30 +25,33 @@ import {
 	injectNotificationManager,
 	ProgressBar,
 	TabbedModal,
-	UnsavedChangesPopup,
 	useVIntl,
 } from '@modrinth/ui'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { getVersion } from '@tauri-apps/api/app'
 import { platform as getOsPlatform, version as getOsVersion } from '@tauri-apps/plugin-os'
-import { computed, provide, ref } from 'vue'
+import { computed, ref } from 'vue'
 
-import PrivacySettings from '@/components/ui/settings/account/PrivacySettings.vue'
-import AppearanceSettings from '@/components/ui/settings/display/AppearanceSettings.vue'
-import BehaviorSettings from '@/components/ui/settings/display/BehaviorSettings.vue'
-import FeatureFlagSettings from '@/components/ui/settings/display/FeatureFlagSettings.vue'
-import FeaturesSettings from '@/components/ui/settings/display/FeaturesSettings.vue'
-import LanguageSettings from '@/components/ui/settings/display/LanguageSettings.vue'
-import InstancesSyncedSettings from '@/components/ui/settings/instances/instances-synced-settings/index.vue'
-import JavaSettings from '@/components/ui/settings/instances/JavaSettings.vue'
-import ResourceManagementSettings from '@/components/ui/settings/instances/ResourceManagementSettings.vue'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
+import PrivacySettings from '@/features/settings/account/privacy-settings.vue'
+import AppearanceSettings from '@/features/settings/display/appearance-settings.vue'
+import BehaviorSettings from '@/features/settings/display/behavior-settings.vue'
+import FeatureFlagSettings from '@/features/settings/display/feature-flag-settings.vue'
+import FeaturesSettings from '@/features/settings/display/features-settings.vue'
+import LanguageSettings from '@/features/settings/display/language-settings.vue'
+import JavaAndMemorySettings from '@/features/settings/instance-defaults/java-and-memory-settings/index.vue'
+import LaunchHooksSettings from '@/features/settings/instance-defaults/launch-hooks-settings.vue'
+import SandboxSettings from '@/features/settings/instance-defaults/sandbox-settings.vue'
+import WindowSettings from '@/features/settings/instance-defaults/window-settings.vue'
+import type { InstanceDefaultsTab } from '@/features/settings/settings-actions'
+import SyncingSettings from '@/features/settings/syncing/syncing-settings.vue'
+import ResourceManagementSettings from '@/features/settings/system/resource-management-settings/index.vue'
+import TroubleshootingSettings from '@/features/settings/system/troubleshooting-settings.vue'
 import { appSettingsKeys, appSettingsQueryOptions, set } from '@/helpers/settings.ts'
-import {
-	appSettingsModalContextKey,
-	type UnsavedChangesController,
-} from '@/providers/app-settings-modal'
+import { appUpdateState, checkForAppUpdates } from '@/providers/app-update.ts'
 import { injectAppUpdateDownloadProgress } from '@/providers/download-progress.ts'
+
+import { provideAppSettingsModal } from './context'
 
 // TODO: Apply COMPONENT_STRUCTURE.md here and extract out common setting option components
 const appSettings = useAppSettings()
@@ -67,9 +76,13 @@ const tabCategories = defineMessages({
 		id: 'settings.sidebar.label.account',
 		defaultMessage: 'Account',
 	},
-	instances: {
-		id: 'app.settings.sidebar.label.instances',
-		defaultMessage: 'Instances',
+	instanceDefaults: {
+		id: 'app.settings.sidebar.label.instance-defaults',
+		defaultMessage: 'Instance defaults',
+	},
+	system: {
+		id: 'app.settings.sidebar.label.system',
+		defaultMessage: 'System',
 	},
 })
 
@@ -109,7 +122,6 @@ const tabs = [
 		category: tabCategories.display,
 		icon: LanguagesIcon,
 		content: LanguageSettings,
-		badge: commonMessages.beta,
 	},
 	{
 		name: commonSettingsMessages.featureFlags,
@@ -124,35 +136,72 @@ const tabs = [
 			defaultMessage: 'Privacy',
 		}),
 		category: tabCategories.account,
-		icon: ShieldIcon,
+		icon: EyeOffIcon,
 		content: PrivacySettings,
 	},
 	{
 		name: defineMessage({
-			id: 'app.settings.tabs.synced-options',
-			defaultMessage: 'Synced settings',
+			id: 'app.settings.tabs.sandbox',
+			defaultMessage: 'Sandboxing',
 		}),
-		category: tabCategories.instances,
-		icon: RefreshCwIcon,
-		content: InstancesSyncedSettings,
+		category: tabCategories.instanceDefaults,
+		icon: ShieldIcon,
+		content: SandboxSettings,
+		badge: commonMessages.beta,
 	},
 	{
 		name: defineMessage({
-			id: 'app.settings.tabs.java-installations',
-			defaultMessage: 'Java installations',
+			id: 'app.settings.tabs.java-and-memory',
+			defaultMessage: 'Java and memory',
 		}),
-		category: tabCategories.instances,
+		category: tabCategories.instanceDefaults,
 		icon: CoffeeIcon,
-		content: JavaSettings,
+		content: JavaAndMemorySettings,
 	},
 	{
 		name: defineMessage({
-			id: 'app.settings.tabs.resource-management',
-			defaultMessage: 'Resource management',
+			id: 'app.settings.tabs.window',
+			defaultMessage: 'Window',
 		}),
-		category: tabCategories.instances,
-		icon: MicrochipIcon,
+		category: tabCategories.instanceDefaults,
+		icon: WindowIcon,
+		content: WindowSettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.tabs.launch-hooks',
+			defaultMessage: 'Launch hooks',
+		}),
+		category: tabCategories.instanceDefaults,
+		icon: CodeIcon,
+		content: LaunchHooksSettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.tabs.syncing',
+			defaultMessage: 'Syncing',
+		}),
+		category: tabCategories.instanceDefaults,
+		icon: RefreshCwIcon,
+		content: SyncingSettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.tabs.resources',
+			defaultMessage: 'Resources',
+		}),
+		category: tabCategories.system,
+		icon: GaugeIcon,
 		content: ResourceManagementSettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.tabs.troubleshooting',
+			defaultMessage: 'Troubleshooting',
+		}),
+		category: tabCategories.system,
+		icon: WrenchIcon,
+		content: TroubleshootingSettings,
 	},
 ]
 
@@ -161,92 +210,56 @@ const availableTabs = computed(() =>
 )
 
 const modal = ref<InstanceType<typeof TabbedModal> | null>(null)
-const unsavedChangesPopup = ref<{ nudge: () => void } | null>(null)
-const unsavedChangesController = ref<UnsavedChangesController | null>(null)
-const emptyUnsavedChangesState: Record<string, unknown> = {}
-const originalUnsavedChangesState = computed(
-	() => unsavedChangesController.value?.getOriginal() ?? emptyUnsavedChangesState,
-)
-const modifiedUnsavedChangesState = computed(
-	() => unsavedChangesController.value?.getModified() ?? emptyUnsavedChangesState,
-)
-const savingUnsavedChanges = computed(() => unsavedChangesController.value?.isSaving() ?? false)
-const hasUnsavedChanges = computed(
-	() =>
-		(unsavedChangesController.value?.hasChanges() ?? false) ||
-		(unsavedChangesController.value?.isSaving() ?? false),
-)
-
-function canLeaveCurrentTab(): boolean {
-	if (
-		!unsavedChangesController.value?.hasChanges() &&
-		!unsavedChangesController.value?.isSaving()
-	) {
-		return true
-	}
-	unsavedChangesPopup.value?.nudge()
-	return false
-}
 
 function close(): boolean {
 	return modal.value?.hide() ?? false
 }
 
-function registerUnsavedChangesController(controller: UnsavedChangesController | null): void {
-	unsavedChangesController.value = controller
-}
-
-provide(appSettingsModalContextKey, {
+provideAppSettingsModal({
 	close,
-	registerUnsavedChangesController,
 })
-
-function resetUnsavedChanges(): void {
-	unsavedChangesController.value?.reset()
-}
-
-function saveUnsavedChanges(): void {
-	void unsavedChangesController.value?.save()
-}
 
 function show() {
 	modal.value?.show()
 }
 
 function showProfile(): void {
-	// Profile removed — open Privacy instead if present
-	const privacyTabIndex = availableTabs.value.findIndex((tab) =>
-		String(tab.name?.id || tab.name || '').toLowerCase().includes('privacy'),
-	)
-	show(privacyTabIndex >= 0 ? privacyTabIndex : 0)
+	const privacyTabIndex = availableTabs.value.findIndex((tab) => tab.content === PrivacySettings)
+	modal.value?.show(undefined, privacyTabIndex >= 0 ? privacyTabIndex : undefined)
 }
 
 function showFeatureFlags(): void {
 	const featureFlagsTabIndex = availableTabs.value.findIndex(
 		(tab) => tab.content === FeatureFlagSettings,
 	)
-	if (featureFlagsTabIndex >= 0) {
-		modal.value?.setTab(featureFlagsTabIndex)
-	}
-	modal.value?.show()
+	modal.value?.show(undefined, featureFlagsTabIndex >= 0 ? featureFlagsTabIndex : undefined)
 }
 
 function showSyncedOptions(): void {
 	const syncedOptionsTabIndex = availableTabs.value.findIndex(
-		(tab) => tab.content === InstancesSyncedSettings,
+		(tab) => tab.content === SyncingSettings,
 	)
-	if (syncedOptionsTabIndex >= 0) {
-		modal.value?.setTab(syncedOptionsTabIndex)
-	}
-	modal.value?.show()
+	modal.value?.show(undefined, syncedOptionsTabIndex >= 0 ? syncedOptionsTabIndex : undefined)
 }
 
-defineExpose({ show, showProfile, showFeatureFlags, showSyncedOptions })
+function showInstanceDefaults(tab: InstanceDefaultsTab): void {
+	const content = {
+		sandbox: SandboxSettings,
+		java: JavaAndMemorySettings,
+		window: WindowSettings,
+		hooks: LaunchHooksSettings,
+	}[tab]
+	const tabIndex = availableTabs.value.findIndex((tab) => tab.content === content)
+	modal.value?.show(undefined, tabIndex >= 0 ? tabIndex : undefined)
+}
+
+defineExpose({ show, showProfile, showFeatureFlags, showSyncedOptions, showInstanceDefaults })
 
 const { progress, version: downloadingVersion } = injectAppUpdateDownloadProgress()
 
 const { data: appInfo } = useQuery({
 	queryKey: ['app-info'],
+	networkMode: 'always',
 	queryFn: async () => ({
 		version: await getVersion(),
 		osPlatform: getOsPlatform(),
@@ -256,6 +269,7 @@ const { data: appInfo } = useQuery({
 })
 
 const developerModeMutation = useMutation({
+	networkMode: 'always',
 	mutationKey: appSettingsKeys.update,
 	scope: { id: 'app-settings' },
 	mutationFn: async (enabled: boolean) => {
@@ -312,36 +326,15 @@ const messages = defineMessages({
 	<TabbedModal
 		ref="modal"
 		:tabs="availableTabs"
-		:width="'min(928px, calc(95vw - 10rem))'"
-		:before-hide="canLeaveCurrentTab"
-		:before-tab-change="canLeaveCurrentTab"
-		:floating-action-bar-shown="hasUnsavedChanges"
+		:header="formatMessage(commonMessages.settingsLabel)"
 	>
-		<template #title>
-			<span class="text-2xl font-semibold text-contrast">
-				{{ formatMessage(commonMessages.settingsLabel) }}
-			</span>
-		</template>
-		<template #floating-action-bar>
-			<UnsavedChangesPopup
-				ref="unsavedChangesPopup"
-				:original="originalUnsavedChangesState"
-				:modified="modifiedUnsavedChangesState"
-				:saving="savingUnsavedChanges"
-				inline
-				@reset="resetUnsavedChanges"
-				@save="saveUnsavedChanges"
-			/>
-		</template>
 		<template #footer>
 			<div class="mt-auto text-secondary text-sm">
-				<div class="mb-3">
-					<template v-if="progress > 0 && progress < 1">
-						<p class="m-0 mb-2">
-							{{ formatMessage(messages.downloading, { version: downloadingVersion }) }}
-						</p>
-						<ProgressBar :progress="progress" />
-					</template>
+				<div v-if="progress > 0 && progress < 1" class="mb-3">
+					<p class="m-0 mb-2">
+						{{ formatMessage(messages.downloading, { version: downloadingVersion }) }}
+					</p>
+					<ProgressBar :progress="progress" />
 				</div>
 				<p v-if="appSettings.devMode" class="text-brand font-semibold m-0 mb-2">
 					{{ formatMessage(developerModeEnabled) }}
@@ -357,11 +350,11 @@ const messages = defineMessages({
 						}"
 						@click="devModeCount"
 					>
-						<span class="text-lg font-bold leading-none">SL</span>
+						<span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand text-[var(--color-accent-contrast)] text-xs font-extrabold leading-none">SL</span>
 					</button>
 					<div v-if="appInfo" class="max-w-[200px]">
 						<p class="m-0">
-							SpeakerLauncher {{ appInfo.version }}
+							{{ formatMessage(messages.appVersion, { version: appInfo.version }) }}
 						</p>
 						<p class="m-0">
 							<span v-if="appInfo.osPlatform === 'macos'">{{ formatMessage(messages.macos) }}</span>
@@ -370,6 +363,15 @@ const messages = defineMessages({
 						</p>
 					</div>
 				</div>
+				<button
+					type="button"
+					class="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-button-bg text-primary border border-solid border-surface-5 hover:border-brand cursor-pointer disabled:opacity-50"
+					:disabled="appUpdateState.checking.value"
+					@click="checkForAppUpdates(true)"
+				>
+					<RefreshCwIcon class="w-3.5 h-3.5" :class="{ 'animate-spin': appUpdateState.checking.value }" />
+					{{ appUpdateState.checking.value ? 'Checking for updates...' : 'Check for updates' }}
+				</button>
 			</div>
 		</template>
 	</TabbedModal>

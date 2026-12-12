@@ -10,12 +10,15 @@
 				:instances="selectedInstanceToDelete ? [selectedInstanceToDelete] : []"
 				@delete="deleteSelectedInstance"
 			/>
-			<InstanceSettingsModal
-				:key="instance.id"
-				ref="settingsModal"
-				:instance="instance"
-				:offline="offline"
-				@unlinked="refreshInstance"
+			<ConfirmModal
+				ref="serverOfflineModal"
+				:title="formatMessage(messages.serverOfflineTitle)"
+				:description="formatMessage(messages.serverOfflineDescription)"
+				:proceed-label="formatMessage(messages.launchAnyway)"
+				:proceed-icon="PlayIcon"
+				:danger="false"
+				:markdown="false"
+				@proceed="launchDespiteOfflineServer"
 			/>
 			<UpdateToPlayModal ref="updateToPlayModal" :instance="instance" />
 			<SharedInstanceUpdateModal
@@ -36,21 +39,21 @@
 				:show-instance-play-time="showInstancePlayTime"
 				:time-played="timePlayed"
 				:playing="playing"
-				:loading="loading"
+				:loading="loading || checkingSharedInstanceLaunch || instanceLaunch.isStarting(instance.id)"
 				:stopping="stopping"
 				:loading-server-ping="loadingServerPing"
 				:players-online="playersOnline"
 				:status-online="statusOnline"
+				:hosting-status="hosting.isHostingInstance.value ? hosting.onlineStatus.value : undefined"
 				:ping="ping"
 				:minecraft-server="minecraftServer"
 				@repair="() => repairInstance()"
-				@stop="() => stopInstance('InstancePage')"
-				@play="() => startInstance('InstancePage')"
+				@stop="() => stopInstance()"
+				@play="() => startInstance()"
 				@play-server="() => handlePlayServer()"
-				@settings="() => settingsModal?.show()"
+				@settings="() => openSettings()"
 				@open-folder="() => instance && showInstanceInFolder(instance.id)"
 				@export="() => !instance?.quarantined && exportModal?.show()"
-				@create-shortcut="() => createShortcut()"
 				@report="reportSharedInstance"
 			/>
 		</div>
@@ -61,12 +64,15 @@
 				:instance="instance"
 				:shared-instance-unavailable-reason="sharedInstanceUnavailableReason"
 				:shared-instance-unavailable-manager="sharedInstanceUnavailableManager"
+				:shared-instance-lock-reason="sharedInstanceLockReason"
 				:shared-instance-wrong-account="sharedInstanceWrongAccount"
 				:shared-instance-expected-user-id="sharedInstanceExpectedUserId"
 				:shared-instance-role="instance.shared_instance?.role"
 				:shared-instance-signed-out="sharedInstanceSignedOut"
+				:shared-instance-update-available="sharedInstanceUpdatePreview?.updateAvailable === true"
 				@published="refreshInstance"
 				@delete="requestInstanceDeletion"
+				@review-update="reviewSharedInstanceUpdate"
 			/>
 		</div>
 		<div :class="['p-6 pt-4', { 'min-h-0 flex-1 overflow-y-auto': isFixedRender }]">
@@ -88,19 +94,18 @@
 <script setup lang="ts">
 import {
 	BoxesIcon,
-	ClipboardCopyIcon,
 	EditIcon,
 	FolderOpenIcon,
 	GlobeIcon,
 	ImageIcon,
 	PlayIcon,
-	PlusIcon,
 	StopCircleIcon,
 	TerminalSquareIcon,
 	UserPlusIcon,
 } from '@modrinth/assets'
 import {
 	commonMessages,
+	ConfirmModal,
 	ContextMenu,
 	defineMessages,
 	injectNotificationManager,
@@ -120,15 +125,16 @@ import ConfirmDeleteInstanceModal from '@/components/ui/modal/ConfirmDeleteInsta
 import UpdateToPlayModal from '@/components/ui/modal/UpdateToPlayModal.vue'
 import SharedInstanceInstallModal from '@/components/ui/shared-instances/shared-instance-install-modal/index.vue'
 import SharedInstanceUpdateModal from '@/components/ui/shared-instances/SharedInstanceUpdateModal.vue'
-import {
-	fetchCachedServerStatus,
-	getFreshCachedServerStatus,
-} from '@/composables/instances/use-server-status-query'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { handleSevereError } from '@/composables/use-error.js'
 import { useInstanceConsole } from '@/composables/useInstanceConsole'
-import { trackEvent } from '@/helpers/analytics'
+import { injectInstanceActions } from '@/features/instances/instance-actions/context'
+import { injectInstanceLaunchState } from '@/features/instances/launch-state'
+import { useLinkedServer } from '@/features/instances/linked-server/use-linked-server'
+import { linkedModpackContentCountsQueryOptions } from '@/features/instances/queries'
+import { useInstanceMenu } from '@/features/instances/use-instance-menu'
+import { serverStatusQueryOptions } from '@/features/servers/queries'
 import { toError } from '@/helpers/errors'
 import {
 	getSharedInstanceUnavailableReason,
@@ -139,7 +145,6 @@ import {
 	type SharedInstanceUnavailableReason,
 } from '@/helpers/install'
 import {
-	get_full_path,
 	getInstanceIconUrl,
 	kill,
 	refresh_content_updates,
@@ -149,15 +154,14 @@ import {
 } from '@/helpers/instance'
 import { useSharedInstanceErrors } from '@/helpers/shared-instance-errors'
 import type { GameInstance } from '@/helpers/types'
-import { createInstanceShortcut, showInstanceInFolder } from '@/helpers/utils.js'
-import type { ServerStatus } from '@/helpers/worlds'
-import { useRootBreadcrumb } from '@/providers/breadcrumbs'
+import { showInstanceInFolder } from '@/helpers/utils.js'
+import { start_join_server } from '@/helpers/worlds'
 import { provideInstanceBackup } from '@/providers/instance-backup'
 import { injectServerInstall } from '@/providers/server-install'
+import { useRootBreadcrumb } from '@/shared/breadcrumbs'
 
 import InstanceAdmonitions from './components/admonitions/index.vue'
 import InstancePageHeader from './components/page-header/index.vue'
-import InstanceSettingsModal from './components/settings-modal/index.vue'
 import { provideInstancePage } from './instance-context'
 import {
 	instanceContentQueryOptions,
@@ -170,19 +174,31 @@ import { createSharedInstanceContext, provideSharedInstance } from './shared-ins
 
 dayjs.extend(relativeTime)
 
-const { addNotification, handleError } = injectNotificationManager()
+const { handleError } = injectNotificationManager()
 const { playServerProject } = injectServerInstall()
 const queryClient = useQueryClient()
 const route = useRoute()
 const { formatMessage } = useVIntl()
+const { getOpenFolderOption } = useInstanceMenu()
+const { openSettings: openInstanceSettings } = injectInstanceActions()
 
 const messages = defineMessages({
+	serverOfflineTitle: {
+		id: 'app.instance.server.offline.title',
+		defaultMessage: 'Server is offline',
+	},
+	serverOfflineDescription: {
+		id: 'app.instance.server.offline.description',
+		defaultMessage:
+			'This server is currently offline. You can still launch Minecraft, but you may not be able to connect.',
+	},
+	launchAnyway: {
+		id: 'app.instance.server.offline.launch-anyway',
+		defaultMessage: 'Launch anyway',
+	},
 	play: { id: 'app.instance.action.play', defaultMessage: 'Play' },
 	stop: { id: 'app.instance.action.stop', defaultMessage: 'Stop' },
-	addContent: { id: 'app.instance.action.add-content', defaultMessage: 'Add content' },
 	edit: { id: 'app.instance.action.edit', defaultMessage: 'Edit' },
-	copyPath: { id: 'app.instance.action.copy-path', defaultMessage: 'Copy path' },
-	openFolder: { id: 'app.instance.action.open-folder', defaultMessage: 'Open folder' },
 	instanceActionsLabel: {
 		id: 'app.instance.actions.label',
 		defaultMessage: 'Instance actions',
@@ -193,14 +209,6 @@ const messages = defineMessages({
 	worldsTab: { id: 'app.instance.tab.worlds', defaultMessage: 'Worlds' },
 	logsTab: { id: 'app.instance.tab.logs', defaultMessage: 'Logs' },
 	shareTab: { id: 'app.instance.tab.share', defaultMessage: 'Share' },
-	shortcutCreated: {
-		id: 'app.instance.shortcut.created',
-		defaultMessage: 'Shortcut created',
-	},
-	shortcutCreationError: {
-		id: 'app.instance.shortcut.creation-error',
-		defaultMessage: 'Error creating shortcut',
-	},
 })
 
 const router = useRouter()
@@ -233,6 +241,7 @@ useQuery(
 	})),
 )
 const instance = computed(() => instanceQuery.data.value)
+
 async function invalidateContent(targetInstanceId: string) {
 	await Promise.all([
 		queryClient.invalidateQueries({ queryKey: instanceKeys.content(targetInstanceId) }),
@@ -296,7 +305,10 @@ const linkedProjectQuery = useQuery(
 	})),
 )
 const linkedProjectV3 = computed(() => linkedProjectQuery.data.value ?? undefined)
-const isServerInstance = computed(() => linkedProjectV3.value?.minecraft_server != null)
+const hosting = useLinkedServer(instance, offline)
+const isServerInstance = computed(
+	() => hosting.isHostingInstance.value || linkedProjectV3.value?.minecraft_server != null,
+)
 const processesQuery = useQuery(
 	computed(() => ({
 		...instanceProcessesQueryOptions(instanceId.value),
@@ -311,10 +323,17 @@ async function ensureCriticalContent(targetInstanceId: string) {
 	)
 }
 
+async function prefetchLinkedContentCounts(targetInstanceId: string) {
+	const instance = await queryClient.ensureQueryData(instanceDetailQueryOptions(targetInstanceId))
+	if (!instance.link || instance.install_stage !== 'installed') return
+	await queryClient.prefetchQuery(linkedModpackContentCountsQueryOptions(targetInstanceId))
+}
+
 async function ensureCriticalInstanceData(targetInstanceId: string) {
 	await Promise.all([
 		queryClient.ensureQueryData(instanceDetailQueryOptions(targetInstanceId)),
 		ensureCriticalContent(targetInstanceId),
+		prefetchLinkedContentCounts(targetInstanceId),
 	])
 }
 
@@ -358,15 +377,17 @@ useRootBreadcrumb({
 })
 
 const loading = ref(false)
+const instanceLaunch = injectInstanceLaunchState()
 const checkingSharedInstanceLaunch = ref(false)
 const subpagePending = ref(false)
 const stopping = ref(false)
+const serverOfflineModal = ref<InstanceType<typeof ConfirmModal>>()
+const pendingOfflineLaunch = ref<{ instanceId: string; address?: string } | null>(null)
 const exportModal = ref<InstanceType<typeof ExportModal>>()
 const updateToPlayModal = ref<InstanceType<typeof UpdateToPlayModal>>()
 const sharedInstanceUpdateModal = ref<InstanceType<typeof SharedInstanceUpdateModal>>()
 const sharedInstanceReportModal = ref<InstanceType<typeof SharedInstanceInstallModal>>()
 const deleteConfirmModal = ref<InstanceType<typeof ConfirmDeleteInstanceModal>>()
-const settingsModal = ref<InstanceType<typeof InstanceSettingsModal>>()
 const selectedInstanceToDelete = ref<GameInstance | null>(null)
 const hiddenSharedInstanceUpdateKey = ref<string | null>(null)
 
@@ -375,13 +396,12 @@ const { notifySharedInstanceError, notifySharedInstanceUnavailable } = useShared
 useLoadingBarToken(subpagePending)
 useLoadingBarToken(computed(() => instanceQuery.isPending.value && !instance.value))
 
-const minecraftServer = computed(() => linkedProjectV3.value?.minecraft_server)
+const minecraftServer = computed(() =>
+	hosting.isHostingInstance.value
+		? { region: hosting.region.value }
+		: linkedProjectV3.value?.minecraft_server,
+)
 const javaServerPingData = computed(() => linkedProjectV3.value?.minecraft_java_server?.ping?.data)
-const liveServerStatusOnline = ref(false)
-const statusOnline = computed(() => liveServerStatusOnline.value || !!javaServerPingData.value)
-const playersOnline = ref<number | undefined>(undefined)
-const ping = ref<number | undefined>(undefined)
-const loadingServerPing = ref(false)
 const sharedInstanceState = createSharedInstanceContext(
 	instance,
 	offline,
@@ -391,6 +411,7 @@ provideSharedInstance(sharedInstanceState)
 const {
 	actionsLocked: sharedInstanceActionsLocked,
 	expectedUserId: sharedInstanceExpectedUserId,
+	lockReason: sharedInstanceLockReason,
 	refreshUpdatePreview: refreshSharedInstanceUpdatePreview,
 	setUnavailable: setSharedInstanceUnavailable,
 	signedOut: sharedInstanceSignedOut,
@@ -410,53 +431,53 @@ const sharedInstanceUpdateAvailable = computed(
 		sharedInstanceUpdateKey.value !== hiddenSharedInstanceUpdateKey.value,
 )
 
-function applyServerStatus(status: ServerStatus) {
-	playersOnline.value = status.players?.online
-	ping.value = status.ping
-	liveServerStatusOnline.value = true
-	loadingServerPing.value = true
-}
-
-function resetServerStatus() {
-	ping.value = undefined
-	playersOnline.value = undefined
-	liveServerStatusOnline.value = false
-	loadingServerPing.value = false
-}
-
-const serverAddress = computed(() => linkedProjectV3.value?.minecraft_java_server?.address)
-watch(
-	[instanceId, serverAddress, isServerInstance],
-	([requestedInstanceId, address, serverInstance]) => {
-		resetServerStatus()
-		if (serverInstance && address) {
-			const cachedStatus = getFreshCachedServerStatus(queryClient, address)
-			if (cachedStatus) {
-				applyServerStatus(cachedStatus)
-			} else {
-				playersOnline.value = undefined
-				ping.value = undefined
-				loadingServerPing.value = false
-			}
-
-			fetchCachedServerStatus(queryClient, address)
-				.then((status) => {
-					if (instanceId.value !== requestedInstanceId || serverAddress.value !== address) return
-					applyServerStatus(status)
-				})
-				.catch((error) => {
-					console.error(`Failed to fetch server status for ${address}:`, error)
-				})
-				.finally(() => {
-					if (instanceId.value !== requestedInstanceId) return
-					loadingServerPing.value = true
-				})
-		} else {
-			loadingServerPing.value = true
-		}
-	},
-	{ immediate: true },
+const serverAddress = computed(() =>
+	hosting.isHostingInstance.value
+		? hosting.address.value
+		: linkedProjectV3.value?.minecraft_java_server?.address,
 )
+const serverStatusQuery = useQuery(
+	computed(() => ({
+		...serverStatusQueryOptions(serverAddress.value ?? ''),
+		enabled: isServerInstance.value && !!serverAddress.value && !offline.value,
+		refetchInterval: 30_000,
+	})),
+)
+const serverStatus = computed(() =>
+	serverStatusQuery.isError.value ||
+	(hosting.isHostingInstance.value && hosting.onlineStatus.value === 'stopped')
+		? undefined
+		: serverStatusQuery.data.value,
+)
+const serverStatusLoading = computed(
+	() =>
+		isServerInstance.value &&
+		!offline.value &&
+		hosting.onlineStatus.value !== 'stopped' &&
+		serverStatusQuery.isPending.value,
+)
+async function refreshServerStatus() {
+	if (!serverAddress.value || offline.value) return
+	await serverStatusQuery.refetch({ throwOnError: false })
+}
+watch(hosting.onlineStatus, (status, previous) => {
+	if (
+		hosting.isHostingInstance.value &&
+		status === 'running' &&
+		previous !== 'running' &&
+		!serverStatusQuery.isFetching.value
+	) {
+		void refreshServerStatus()
+	}
+})
+const statusOnline = computed(() =>
+	hosting.isHostingInstance.value
+		? hosting.onlineStatus.value === 'running'
+		: !!serverStatus.value || !!javaServerPingData.value,
+)
+const playersOnline = computed(() => serverStatus.value?.players?.online)
+const ping = computed(() => serverStatus.value?.ping)
+const loadingServerPing = computed(() => serverStatusQuery.isFetched.value || offline.value)
 
 async function refreshInstance() {
 	await Promise.all([instanceQuery.refetch(), sharedInstanceState.refreshAvailability()])
@@ -498,7 +519,7 @@ const renderMode = computed<'scroll' | 'fixed'>(() =>
 )
 const isFixedRender = computed(() => renderMode.value === 'fixed')
 const currentUserCanUseSharedInstances = sharedInstanceState.currentUserCanUseSharedInstances
-const showShareTab = computed(() => false) // SpeakerLauncher: instance sharing removed
+const showShareTab = computed(() => false)
 
 const tabs = computed(() => {
 	const instanceTabs = [
@@ -565,44 +586,48 @@ watch(
 
 const options = ref<InstanceType<typeof ContextMenu> | null>(null)
 
-const launchInstance = async (context: string) => {
-	if (!instance.value || instance.value.quarantined) return
+const launchInstance = async (address?: string) => {
+	if (!instance.value || instance.value.launch_blocked) return
 	const currentInstance = instance.value
 	loading.value = true
 	try {
-		await run(currentInstance.id)
-		queryClient.setQueryData(instanceKeys.processes(currentInstance.id), [true])
+		await instanceLaunch.run(currentInstance.id, async () => {
+			if (address) await start_join_server(currentInstance.id, address)
+			else await run(currentInstance.id)
+			queryClient.setQueryData(instanceKeys.processes(currentInstance.id), [true])
+		})
 	} catch (err) {
 		handleSevereError(err, { instanceId: currentInstance.id })
 	}
 	loading.value = false
-
-	if (!instance.value) return
-	trackEvent('InstanceStart', {
-		loader: instance.value.loader,
-		game_version: instance.value.game_version,
-		source: context,
-	})
 }
 
 async function handleSharedInstanceUnavailable(
 	reason: SharedInstanceUnavailableReason | null = null,
 ) {
-	notifySharedInstanceUnavailable(reason, sharedInstanceUnavailableManager.value)
+	notifySharedInstanceUnavailable(
+		reason,
+		sharedInstanceUnavailableManager.value,
+		instance.value?.shared_instance?.role,
+	)
 	await refreshInstance()
 	setSharedInstanceUnavailable(reason)
 }
 
-function reviewSharedInstanceUpdate(event?: MouseEvent) {
+async function reviewSharedInstanceUpdate(event?: MouseEvent) {
 	const currentInstance = instance.value
-	const preview = sharedInstanceUpdatePreview.value
-	if (
-		!currentInstance ||
-		currentInstance.shared_instance?.role !== 'member' ||
-		!preview?.updateAvailable
-	) {
-		return
+	if (!currentInstance?.shared_instance) return
+
+	let preview = sharedInstanceUpdatePreview.value
+	if (!preview?.updateAvailable) {
+		try {
+			preview = await refreshSharedInstanceUpdatePreview()
+		} catch (error) {
+			notifySharedInstanceError(error)
+			return
+		}
 	}
+	if (!preview?.updateAvailable || instance.value?.id !== currentInstance.id) return
 
 	sharedInstanceUpdateModal.value?.show(
 		currentInstance,
@@ -624,14 +649,45 @@ function handleSharedInstanceUpdateComplete(successful: boolean) {
 	}
 }
 
-const startInstance = async (context: string) => {
-	if (!instance.value || instance.value.quarantined) return
-	if (checkingSharedInstanceLaunch.value || loading.value || playing.value) return
+async function launchDespiteOfflineServer() {
+	const pending = pendingOfflineLaunch.value
+	pendingOfflineLaunch.value = null
+	if (!pending || instance.value?.id !== pending.instanceId) return
+	await startInstance(pending.address, true)
+}
+
+const startInstance = async (address?: string, skipOfflineWarning = false) => {
+	if (!instance.value || instance.value.launch_blocked) return
+	if (
+		checkingSharedInstanceLaunch.value ||
+		loading.value ||
+		playing.value ||
+		instanceLaunch.isStarting(instance.value.id)
+	)
+		return
 
 	const instanceId = instance.value.id
+	if (hosting.isHostingInstance.value && !skipOfflineWarning) {
+		checkingSharedInstanceLaunch.value = true
+		let status: Awaited<ReturnType<typeof hosting.refreshOnlineStatus>> = null
+		try {
+			status = await hosting.refreshOnlineStatus()
+		} finally {
+			checkingSharedInstanceLaunch.value = false
+		}
+		if (instance.value?.id !== instanceId) return
+		if (status === 'stopped') {
+			pendingOfflineLaunch.value = { instanceId, address }
+			serverOfflineModal.value?.show()
+			return
+		}
+	}
 	const isSharedInstanceMember = instance.value.shared_instance?.role === 'member'
 	const canCheckSharedInstanceUpdate =
-		!!instance.value.shared_instance && !sharedInstanceActionsLocked.value && !offline.value
+		!!instance.value.shared_instance &&
+		!instance.value.quarantined &&
+		!sharedInstanceActionsLocked.value &&
+		!offline.value
 
 	if (canCheckSharedInstanceUpdate) {
 		let preview: Awaited<ReturnType<typeof refreshSharedInstanceUpdatePreview>> = null
@@ -650,10 +706,10 @@ const startInstance = async (context: string) => {
 
 		if (instance.value?.id !== instanceId) return
 
-		if (preview?.updateAvailable && sharedInstanceUpdateModal.value) {
+		if (isSharedInstanceMember && preview?.updateAvailable && sharedInstanceUpdateModal.value) {
 			sharedInstanceUpdateModal.value.show(instance.value, preview, async () => {
 				await refreshInstance()
-				await launchInstance(context)
+				await launchInstance(address)
 			})
 			return
 		}
@@ -663,7 +719,7 @@ const startInstance = async (context: string) => {
 		if (isSharedInstanceMember) {
 			updateToPlayModal.value.show(instance.value, null, async () => {
 				await refreshInstance()
-				await launchInstance(context)
+				await launchInstance(address)
 			})
 		} else {
 			updateToPlayModal.value.show(instance.value)
@@ -671,26 +727,24 @@ const startInstance = async (context: string) => {
 		return
 	}
 
-	await launchInstance(context)
+	await launchInstance(address)
 }
 
-const stopInstance = async (context: string) => {
+const stopInstance = async () => {
 	const currentInstance = instance.value
 	if (!currentInstance) return
 	stopping.value = true
 	await kill(currentInstance.id).catch((error) => handleError(toError(error)))
 	stopping.value = false
 	queryClient.setQueryData(instanceKeys.processes(currentInstance.id), [])
-
-	trackEvent('InstanceStop', {
-		loader: currentInstance.loader,
-		game_version: currentInstance.game_version,
-		source: context,
-	})
 }
 
 const handlePlayServer = async () => {
-	if (!instance.value?.link?.project_id || instance.value.quarantined) return
+	if (hosting.isHostingInstance.value) {
+		if (serverAddress.value) await startInstance(serverAddress.value)
+		return
+	}
+	if (!instance.value?.link?.project_id || instance.value.launch_blocked) return
 	loading.value = true
 	try {
 		await playServerProject(instance.value.link.project_id)
@@ -701,12 +755,25 @@ const handlePlayServer = async () => {
 }
 
 function openSettings(tab?: number) {
-	settingsModal.value?.show(tab)
+	if (!instance.value) return
+	openInstanceSettings(instance.value, tab)
 }
+
+watch(
+	[instance, () => route.query.settings],
+	([currentInstance, settings]) => {
+		if (!currentInstance || settings !== 'true' || !route.path.startsWith('/instance/')) return
+		openInstanceSettings(currentInstance)
+		const query = { ...route.query }
+		delete query.settings
+		void router.replace({ path: route.path, query, hash: route.hash })
+	},
+	{ flush: 'post' },
+)
 
 async function browseContent(projectType?: string) {
 	const currentInstance = instance.value
-	if (!currentInstance || currentInstance.quarantined) return
+	if (!currentInstance || currentInstance.content_locked) return
 	await router.push({
 		path: `/browse/${projectType ?? (currentInstance.loader === 'vanilla' ? 'resourcepack' : 'mod')}`,
 		query: { i: currentInstance.id },
@@ -714,7 +781,7 @@ async function browseContent(projectType?: string) {
 }
 
 async function browseServers() {
-	if (!instance.value || instance.value.quarantined) return
+	if (!instance.value || instance.value.content_locked) return
 	await router.push({
 		path: '/browse/server',
 		query: { i: instance.value.id, from: 'worlds' },
@@ -723,7 +790,7 @@ async function browseServers() {
 
 const repairInstance = async () => {
 	const currentInstance = instance.value
-	if (!currentInstance || currentInstance.quarantined) return
+	if (!currentInstance || currentInstance.content_locked) return
 	if (
 		currentInstance.install_stage !== 'pack_installed' &&
 		(currentInstance.link?.type === 'modrinth_modpack' ||
@@ -739,25 +806,6 @@ const repairInstance = async () => {
 		await install_existing_instance(currentInstance.id, false).catch((error) =>
 			handleError(toError(error)),
 		)
-	}
-}
-
-const createShortcut = async () => {
-	if (!instance.value || instance.value.quarantined) return
-	try {
-		const shortcutPath = await createInstanceShortcut(instance.value.name, instance.value.id)
-		if (!shortcutPath) return
-
-		addNotification({
-			type: 'success',
-			title: formatMessage(messages.shortcutCreated),
-		})
-	} catch (error: unknown) {
-		addNotification({
-			type: 'error',
-			title: formatMessage(messages.shortcutCreationError),
-			text: `${error}`,
-		})
 	}
 }
 
@@ -795,69 +843,40 @@ async function deleteSelectedInstance() {
 	selectedInstanceToDelete.value = null
 	if (!selectedInstance) return
 
-	trackEvent('InstanceRemove', {
-		loader: selectedInstance.loader,
-		game_version: selectedInstance.game_version,
-	})
 	await router.push({ path: '/' })
 	await remove(selectedInstance.id).catch((error) => handleError(toError(error)))
 }
 
 const handleRightClick = (event: MouseEvent) => {
-	const canAddContent = !instance.value?.quarantined
+	const currentInstance = instance.value
+	if (!currentInstance) return
 
-	options.value?.open(event, [
+	options.value?.open(event, () => [
 		{
 			id: 'stop',
 			label: formatMessage(messages.stop),
 			icon: StopCircleIcon,
 			shown: playing.value,
 			tone: 'red',
-			action: () => void stopInstance('InstancePageContextMenu'),
+			action: () => void stopInstance(),
 		},
 		{
 			id: 'play',
 			label: formatMessage(messages.play),
 			icon: PlayIcon,
-			shown: !playing.value && canAddContent,
+			shown: !playing.value && !currentInstance.content_locked,
 			tone: 'brand',
-			action: () => void startInstance('InstancePageContextMenu'),
+			action: () => void startInstance(),
 		},
-		{
-			id: 'add_content',
-			label: formatMessage(messages.addContent),
-			icon: PlusIcon,
-			shown: canAddContent,
-			action: () => void browseContent(instance.value?.loader === 'vanilla' ? 'datapack' : 'mod'),
-		},
-		{ type: 'divider', shown: canAddContent },
+		{ type: 'divider' },
 		{
 			id: 'edit',
 			label: formatMessage(messages.edit),
 			icon: EditIcon,
 			action: openSettings,
 		},
-		{
-			id: 'open_folder',
-			label: formatMessage(messages.openFolder),
-			icon: FolderOpenIcon,
-			action: () => {
-				if (instance.value) void showInstanceInFolder(instance.value.id)
-			},
-		},
-		{
-			id: 'copy_path',
-			label: formatMessage(messages.copyPath),
-			icon: ClipboardCopyIcon,
-			action: () => void copyInstancePath(),
-		},
+		getOpenFolderOption(currentInstance.id, () => showInstanceInFolder(currentInstance.id)),
 	])
-}
-
-const copyInstancePath = async () => {
-	if (!instance.value) return
-	const fullPath = await get_full_path(instance.value.id)
-	await navigator.clipboard.writeText(fullPath)
 }
 
 provideInstancePage({
@@ -865,6 +884,9 @@ provideInstancePage({
 	instance: instance as ComputedRef<GameInstance>,
 	linkedProject: linkedProjectV3,
 	isServerInstance,
+	serverAddress,
+	serverStatus,
+	serverStatusLoading,
 	sharedInstanceUpdateAvailable,
 	offline,
 	playing,
@@ -872,6 +894,7 @@ provideInstancePage({
 	stopping,
 	refreshInstance,
 	refreshPlayState,
+	refreshServerStatus,
 	play: startInstance,
 	stop: stopInstance,
 	playServer: handlePlayServer,

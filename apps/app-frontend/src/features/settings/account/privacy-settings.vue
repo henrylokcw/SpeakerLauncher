@@ -2,7 +2,6 @@
 import { defineMessages, injectNotificationManager, Toggle, useVIntl } from '@modrinth/ui'
 import { onMounted, ref, watch } from 'vue'
 
-import { optOutAnalytics } from '@/helpers/analytics'
 import { get, set } from '@/helpers/settings.ts'
 
 const { formatMessage } = useVIntl()
@@ -11,7 +10,6 @@ const settings = ref(await get())
 
 // SpeakerLauncher: always disable telemetry / analytics
 settings.value.telemetry = false
-optOutAnalytics()
 
 const messages = defineMessages({
 	discordRichPresenceTitle: {
@@ -27,27 +25,31 @@ const messages = defineMessages({
 
 onMounted(async () => {
 	try {
-		settings.value.telemetry = false
-		await set(settings.value)
-		optOutAnalytics()
-	} catch (e) {
-		handleError(e)
+		if (settings.value.telemetry !== false) {
+			settings.value.telemetry = false
+			await set(settings.value)
+		}
+	} catch (error) {
+		handleError(error as Error)
 	}
 })
 
 watch(
 	settings,
 	async () => {
-		settings.value.telemetry = false
-		optOutAnalytics()
-		await set(settings.value)
+		try {
+			settings.value.telemetry = false
+			await set(settings.value)
+		} catch (error) {
+			handleError(error as Error)
+		}
 	},
 	{ deep: true },
 )
 </script>
 
 <template>
-	<div class="mt-0 flex items-center justify-between gap-4">
+	<div class="flex items-center justify-between gap-4">
 		<div>
 			<h2 class="m-0 text-lg font-semibold text-contrast">
 				{{ formatMessage(messages.discordRichPresenceTitle) }}

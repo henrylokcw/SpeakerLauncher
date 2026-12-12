@@ -1,0 +1,422 @@
+name: Build & Release SpeakerLauncher
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional SemVer override (e.g. 1.1.0). Leave empty to auto-increment.
+        required: false
+        type: string
+
+concurrency:
+  group: speakerlauncher-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  MODRINTH_COMMIT: e3a8fd381aaa55dd6d0ef44d8d436e5ce502ccdd
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  prepare:
+    name: Determine Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout SpeakerLauncher
+        uses: actions/checkout@v4
+
+      - name: Compute next SemVer release version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import json, os, pathlib, re, subprocess
+
+          def parse_semver(s: str):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)$', s.strip())
+              if not m:
+                  return None
+              return tuple(int(x) for x in m.groups())
+
+          input_ver = os.environ.get("INPUT_VERSION", "").strip()
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+
+          chosen = None
+          if input_ver:
+              parsed = parse_semver(input_ver)
+              if not parsed:
+                  raise SystemExit(f"Invalid SemVer input: {input_ver}")
+              chosen = parsed
+          elif ref.startswith("refs/tags/v"):
+              parsed = parse_semver(ref_name)
+              if not parsed:
+                  raise SystemExit(f"Invalid SemVer tag: {ref_name}")
+              chosen = parsed
+          else:
+              base_text = pathlib.Path("VERSION").read_text(encoding="utf-8").strip() if pathlib.Path("VERSION").exists() else "1.0.0"
+              base = parse_semver(base_text) or (1, 0, 0)
+
+              existing = []
+              res = subprocess.run(
+                  ["gh", "release", "list", "--limit", "50", "--json", "tagName"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0 and res.stdout.strip():
+                  for item in json.loads(res.stdout):
+                      p = parse_semver(item.get("tagName", ""))
+                      if p:
+                          existing.append(p)
+
+              if not existing:
+                  chosen = base
+              else:
+                  latest = max(existing)
+                  chosen = base if base > latest else (latest[0], latest[1], latest[2] + 1)
+
+          version = f"{chosen[0]}.{chosen[1]}.{chosen[2]}"
+          tag = f"v{version}"
+          print(f"Release version: {version} (tag: {tag})")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"tag={tag}\n")
+          PY
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x64
+            os: windows-latest
+            artifact_name: bundle-windows-x86_64
+            tauri_args: '--bundles nsis'
+            rust_targets: ''
+            platform: windows
+          - label: macOS Universal
+            os: macos-latest
+            artifact_name: bundle-macos-universal
+            tauri_args: '--target universal-apple-darwin'
+            rust_targets: 'x86_64-apple-darwin,aarch64-apple-darwin'
+            platform: macos
+          - label: Linux x64
+            os: ubuntu-22.04
+            artifact_name: bundle-linux-x86_64
+            tauri_args: '--bundles deb,appimage,rpm'
+            rust_targets: ''
+            platform: linux
+
+    steps:
+      - name: Checkout SpeakerLauncher patch repo
+        uses: actions/checkout@v4
+        with:
+          path: patch
+
+      - name: Checkout pinned modrinth/code
+        uses: actions/checkout@v4
+        with:
+          repository: modrinth/code
+          ref: ${{ env.MODRINTH_COMMIT }}
+          path: code
+          fetch-depth: 1
+
+      - name: Overlay SpeakerLauncher patch files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd patch
+          for dir in apps packages; do
+            if [ -d "$dir" ]; then
+              cp -a "$dir"/. ../code/"$dir"/
+            fi
+          done
+          echo "Overlay completed cleanly."
+
+      - name: Inject CurseForge key, version, and branding
+        working-directory: code
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          VITE_CURSEFORGE_API_KEY: ${{ secrets.VITE_CURSEFORGE_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VITE_CURSEFORGE_API_KEY" ]; then
+            echo "::warning::VITE_CURSEFORGE_API_KEY secret is empty; CurseForge search will require entering a key in-app."
+          else
+            echo "Injecting VITE_CURSEFORGE_API_KEY safely (length ${#VITE_CURSEFORGE_API_KEY})"
+          fi
+
+          if [ -f packages/app-lib/.env.prod ]; then
+            cp packages/app-lib/.env.prod packages/app-lib/.env
+          elif [ -f packages/app-lib/.env.staging ]; then
+            cp packages/app-lib/.env.staging packages/app-lib/.env
+          else
+            touch packages/app-lib/.env
+          fi
+
+          python3 - << 'PY' || python - << 'PY'
+          import json, os, pathlib, re
+
+          version = os.environ["APP_VERSION"]
+          cf_key = os.environ.get("VITE_CURSEFORGE_API_KEY", "")
+
+          # 1. Inject CurseForge API key as a JSON-escaped TS string literal so `$2a$10$...`
+          # is never mangled by dotenv-expand or stripped by Turborepo.
+          key_file = pathlib.Path("apps/app-frontend/src/helpers/curseforge-key.generated.ts")
+          key_file.write_text(
+              "// Auto-generated during CI build\n"
+              f"export const BUILD_CURSEFORGE_API_KEY = {json.dumps(cf_key)}\n",
+              encoding="utf-8",
+          )
+
+          # 2. Set SemVer version across package.json, Cargo.toml, and tauri.conf.json
+          pkg_fe = pathlib.Path("apps/app-frontend/package.json")
+          d = json.loads(pkg_fe.read_text(encoding="utf-8"))
+          d["version"] = version
+          pkg_fe.write_text(json.dumps(d, indent="\t") + "\n", encoding="utf-8")
+
+          for cargo_rel in ["apps/app/Cargo.toml", "packages/app-lib/Cargo.toml"]:
+              p = pathlib.Path(cargo_rel)
+              txt = p.read_text(encoding="utf-8")
+              txt = re.sub(r'(?m)^version\s*=\s*"[^"]*"', f'version = "{version}"', txt, count=1)
+              p.write_text(txt, encoding="utf-8")
+
+          tauri_conf = pathlib.Path("apps/app/tauri.conf.json")
+          tc = json.loads(tauri_conf.read_text(encoding="utf-8"))
+          tc["version"] = version
+          tauri_conf.write_text(json.dumps(tc, indent="\t") + "\n", encoding="utf-8")
+
+          # 3. Cleanly rebrand "Modrinth App" -> "SpeakerLauncher" in en-US locale
+          en_us = pathlib.Path("apps/app-frontend/src/locales/en-US/index.json")
+          if en_us.exists():
+              loc = json.loads(en_us.read_text(encoding="utf-8"))
+              for entry in loc.values():
+                  if isinstance(entry, dict) and isinstance(entry.get("message"), str):
+                      entry["message"] = (
+                          entry["message"]
+                          .replace("Modrinth App", "SpeakerLauncher")
+                          .replace("Modrinth app", "SpeakerLauncher")
+                      )
+              en_us.write_text(json.dumps(loc, indent="\t", ensure_ascii=False) + "\n", encoding="utf-8")
+
+          print(f"Configured SpeakerLauncher v{version}")
+          PY
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            patchelf \
+            rpm
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'code -> code/target'
+          key: ${{ matrix.artifact_name }}
+
+      - name: Install JS dependencies
+        working-directory: code
+        shell: bash
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Generate i18n coverage
+        working-directory: code
+        shell: bash
+        run: |
+          pnpm i18n:coverage
+          test -f packages/ui/src/layouts/wrapped/settings/language-settings/language-settings-coverage.generated.ts
+
+      - name: Build SpeakerLauncher (${{ matrix.label }})
+        working-directory: code
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is missing! In-app updater requires a signing key."
+            exit 1
+          fi
+          pnpm --filter=@modrinth/app run tauri build ${{ matrix.tauri_args }} --config tauri-release.conf.json
+
+      - name: Collect release & updater artifacts
+        working-directory: code
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          echo "=== Discovered bundle files ==="
+          find target -path '*/bundle/*' -type f | sort || true
+
+          # Windows NSIS installer + updater bundle + signature
+          find target -path '*/bundle/nsis/*' -type f \( -name '*.exe' -o -name '*.exe.sig' -o -name '*.nsis.zip' -o -name '*.nsis.zip.sig' \) -exec cp -v {} dist-out/ \; || true
+
+          # macOS Universal DMG + updater tar.gz + signature
+          find target -path '*/bundle/dmg/*' -type f -name '*.dmg' -exec cp -v {} dist-out/ \; || true
+          find target -path '*/bundle/macos/*' -type f \( -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \) -exec cp -v {} dist-out/ \; || true
+
+          # Linux AppImage + updater tar.gz + signature + deb + rpm
+          find target -path '*/bundle/appimage/*' -type f \( -name '*.AppImage' -o -name '*.AppImage.sig' -o -name '*.AppImage.tar.gz' -o -name '*.AppImage.tar.gz.sig' \) -exec cp -v {} dist-out/ \; || true
+          find target -path '*/bundle/deb/*' -type f -name '*.deb' -exec cp -v {} dist-out/ \; || true
+          find target -path '*/bundle/rpm/*' -type f -name '*.rpm' -exec cp -v {} dist-out/ \; || true
+
+          echo "=== Collected dist-out ==="
+          ls -lah dist-out
+          test -n "$(ls -A dist-out)"
+
+      - name: Clean bundles from cached target directory
+        if: always()
+        working-directory: code
+        shell: bash
+        run: rm -rf target/*/bundle target/*/*/bundle
+
+      - name: Upload platform bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: code/dist-out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release & Updater Manifest
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate Tauri updater latest.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -lah release-files
+
+          python3 - << 'PY'
+          import datetime, json, os, pathlib, urllib.parse
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+
+          files = sorted(pathlib.Path("release-files").iterdir())
+          by_name = {f.name: f for f in files if f.is_file()}
+
+          def find_signed(suffixes):
+              for suffix in suffixes:
+                  for name, path in by_name.items():
+                      if name.endswith(suffix) and f"{name}.sig" in by_name:
+                          sig = by_name[f"{name}.sig"].read_text(encoding="utf-8").strip()
+                          return name, sig
+              return None, None
+
+          platforms = {}
+
+          # Windows x64 (v1Compatible produces .nsis.zip + .sig; v2 produces -setup.exe + .sig)
+          win_name, win_sig = find_signed([".nsis.zip", "-setup.exe"])
+          if win_name and win_sig:
+              platforms["windows-x86_64"] = {
+                  "signature": win_sig,
+                  "url": f"{base_url}/{urllib.parse.quote(win_name)}",
+              }
+
+          # macOS Universal (serves both Apple Silicon and Intel)
+          mac_name, mac_sig = find_signed([".app.tar.gz"])
+          if mac_name and mac_sig:
+              mac_entry = {
+                  "signature": mac_sig,
+                  "url": f"{base_url}/{urllib.parse.quote(mac_name)}",
+              }
+              platforms["darwin-aarch64"] = mac_entry
+              platforms["darwin-x86_64"] = mac_entry
+
+          # Linux x64 (v1Compatible produces .AppImage.tar.gz + .sig; v2 produces .AppImage + .sig)
+          lin_name, lin_sig = find_signed([".AppImage.tar.gz", ".AppImage"])
+          if lin_name and lin_sig:
+              platforms["linux-x86_64"] = {
+                  "signature": lin_sig,
+                  "url": f"{base_url}/{urllib.parse.quote(lin_name)}",
+              }
+
+          if not platforms:
+              raise SystemExit("ERROR: No signed updater artifacts found to generate latest.json!")
+
+          manifest = {
+              "version": version,
+              "notes": f"SpeakerLauncher v{version}",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+
+          out = pathlib.Path("release-files/latest.json")
+          out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          print("Generated latest.json:")
+          print(out.read_text(encoding="utf-8"))
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — updating assets..."
+            gh release upload "$TAG" release-files/* --clobber
+          else
+            gh release create "$TAG" \
+              --title "SpeakerLauncher v${VERSION}" \
+              --generate-notes \
+              release-files/*
+          fi

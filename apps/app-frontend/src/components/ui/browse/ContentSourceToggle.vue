@@ -13,11 +13,11 @@ const source = defineModel<ContentSource>({ default: 'modrinth' })
 		<button
 			type="button"
 			role="tab"
-			class="px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+			class="px-3 py-1.5 rounded-lg text-sm font-medium border-0 cursor-pointer transition-colors"
 			:class="
 				source === 'modrinth'
-					? 'bg-brand text-accent-contrast'
-					: 'text-secondary hover:text-contrast'
+					? 'bg-brand text-[var(--color-accent-contrast)]'
+					: 'bg-transparent text-secondary hover:text-contrast'
 			"
 			:aria-selected="source === 'modrinth'"
 			@click="source = 'modrinth'"
@@ -27,11 +27,11 @@ const source = defineModel<ContentSource>({ default: 'modrinth' })
 		<button
 			type="button"
 			role="tab"
-			class="px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+			class="px-3 py-1.5 rounded-lg text-sm font-medium border-0 cursor-pointer transition-colors"
 			:class="
 				source === 'curseforge'
-					? 'bg-brand text-accent-contrast'
-					: 'text-secondary hover:text-contrast'
+					? 'bg-brand text-[var(--color-accent-contrast)]'
+					: 'bg-transparent text-secondary hover:text-contrast'
 			"
 			:aria-selected="source === 'curseforge'"
 			@click="source = 'curseforge'"

@@ -34,6 +34,9 @@
 					"url": "https://*.nodes.modrinth.com/*"
 				},
 				{
+					"url": "https://*.tail029726.ts.net/*"
+				},
+				{
 					"url": "https://api.mclo.gs/*"
 				},
 				{
@@ -47,6 +50,12 @@
 				},
 				{
 					"url": "http://127.0.0.1:8000/*"
+				},
+				{
+					"url": "http://localhost:8080/*"
+				},
+				{
+					"url": "http://127.0.0.1:8080/*"
 				},
 				{
 					"url": "http://*.taila228c5.ts.net/*"
@@ -68,6 +77,18 @@
 				},
 				{
 					"url": "https://edge.forgecdn.net/*"
+				},
+				{
+					"url": "https://mediafilez.forgecdn.net/*"
+				},
+				{
+					"url": "https://github.com/henrylokcw/SpeakerLauncher/*"
+				},
+				{
+					"url": "https://objects.githubusercontent.com/*"
+				},
+				{
+					"url": "https://release-assets.githubusercontent.com/*"
 				}
 			]
 		},
@@ -121,7 +142,6 @@
 		"utils:default",
 		"ads:default",
 		"friends:default",
-		"worlds:default",
-		"auth:allow-login-offline"
+		"worlds:default"
 	]
 }

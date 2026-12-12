@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 /**
- * SpeakerLauncher routes — Modrinth Hosting routes removed.
+ * Loads each page when its route is visited.
  */
 export default new createRouter({
 	history: createWebHistory(),
@@ -9,8 +9,10 @@ export default new createRouter({
 			path: '/',
 			name: 'Home',
 			component: () => import('@/pages/Index.vue'),
+			meta: {
+				manualScroll: true,
+			},
 		},
-		// Modrinth Hosting manager removed
 		{
 			path: '/hosting/:pathMatch(.*)*',
 			redirect: '/',
@@ -18,7 +20,10 @@ export default new createRouter({
 		{
 			path: '/browse/:projectType',
 			name: 'Discover content',
-			component: () => import('@/pages/Browse.vue'),
+			component: () => import('@/platform/adapters/browse/browse-page.vue'),
+			meta: {
+				saveScroll: true,
+			},
 		},
 		{
 			path: '/skins',
@@ -39,7 +44,7 @@ export default new createRouter({
 			path: '/:projectType(mod|plugin|datapack|resourcepack|shader|modpack)/:id/:rest(.*)*',
 			redirect: (to) => {
 				const rest = to.params.rest ? `/${[].concat(to.params.rest).join('/')}` : ''
-				return `/project/${to.params.id}${rest}${to.hash}`
+				return { path: `/project/${to.params.id}${rest}`, query: to.query, hash: to.hash }
 			},
 		},
 		{
@@ -81,17 +86,21 @@ export default new createRouter({
 					name: 'InstanceWorlds',
 					component: () => import('@/pages/instance/worlds/index.vue'),
 				},
-				// Instance sharing removed (SpeakerLauncher)
-
 				{
 					path: '',
 					name: 'InstanceContent',
 					component: () => import('@/pages/instance/content/index.vue'),
+					meta: {
+						saveScroll: true,
+					},
 				},
 				{
 					path: 'projects/:type',
 					name: 'InstanceContentFilter',
 					component: () => import('@/pages/instance/content/index.vue'),
+					meta: {
+						saveScroll: true,
+					},
 				},
 				{
 					path: 'files',
@@ -114,4 +123,6 @@ export default new createRouter({
 			],
 		},
 	],
+	linkActiveClass: 'router-link-active',
+	linkExactActiveClass: 'router-link-exact-active',
 })

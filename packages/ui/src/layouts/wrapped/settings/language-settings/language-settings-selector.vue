@@ -24,7 +24,7 @@ const props = defineProps<{
 	locales: LocaleDefinition[]
 	onLocaleChange: (locale: string) => void | Promise<void>
 	isChanging?: boolean
-	coverageByLocale?: Record<string, LanguageCoverageStats> // unused in SpeakerLauncher
+	coverageByLocale?: Record<string, LanguageCoverageStats>
 }>()
 
 const messages = defineMessages({
@@ -55,7 +55,7 @@ const messages = defineMessages({
 	},
 	appCoverageTooltip: {
 		id: 'settings.language.coverage.app-tooltip',
-		defaultMessage: 'About {percentage}% of the Modrinth App is available in this language.',
+		defaultMessage: 'About {percentage}% of the SpeakerLauncher is available in this language.',
 	},
 	websiteCoverageTooltip: {
 		id: 'settings.language.coverage.website-tooltip',
@@ -284,6 +284,14 @@ function getCategoryName(category: Category): string {
 							>
 								{{ loc.translatedName }}
 							</span>
+						</span>
+
+						<span
+							v-if="loc.coverage"
+							v-tooltip="getCoverageTooltip(loc.coverage)"
+							class="ml-auto shrink-0 text-xs font-normal text-secondary sm:text-sm"
+						>
+							{{ loc.coverage.percentage }}%
 						</span>
 					</CheckCircleButton>
 				</template>

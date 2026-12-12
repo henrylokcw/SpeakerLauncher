@@ -1,69 +1,24 @@
-# Build SpeakerLauncher on GitHub (no install on your PC)
+# Building & Releasing SpeakerLauncher on GitHub Actions
 
-Yes — use **GitHub Actions**. GitHub’s free Windows runners compile the app and you download the `.exe`.
+SpeakerLauncher automatically builds **Windows (x64)**, **macOS (Universal: Apple Silicon + Intel)**, and **Linux (x64: AppImage, `.deb`, `.rpm`)** and publishes a GitHub Release on every update pushed to `main` (or when pushing a `vX.Y.Z` tag, or triggering the workflow manually).
 
-## Steps (about 10–15 minutes of your time; build takes ~20–60 min)
+## How releases & auto-updates work
 
-### 1. Create a GitHub account
-If you don’t have one: https://github.com/signup
+1. Pushing to `main` triggers [.github/workflows/release.yml](./.github/workflows/release.yml).
+2. The `prepare` job computes the next SemVer version (starting from `VERSION` or auto-incrementing the patch version above the latest GitHub Release).
+3. Three parallel jobs build and sign the Tauri updater artifacts for Windows, macOS, and Linux.
+4. The `release` job generates `latest.json` and publishes a GitHub Release containing all platform installers plus the signed updater bundles.
+5. Installed SpeakerLauncher clients automatically check `https://github.com/henrylokcw/SpeakerLauncher/releases/latest/download/latest.json` and display the **Update** / **Reload to update** button in the top title bar whenever a new version is released.
 
-### 2. Fork the Modrinth monorepo
-1. Open https://github.com/modrinth/code  
-2. Click **Fork** → create the fork under your account  
+## Required Secrets
 
-### 3. Apply the SpeakerLauncher patch on GitHub
+Under **Settings → Secrets and variables → Actions**:
 
-**Option A — GitHub web UI (no local tools)**  
-1. In your fork, upload/replace files from `SpeakerLauncher-patch` so paths match, e.g.:
-   - `apps/app/tauri.conf.json`
-   - `apps/app-frontend/src/App.vue`
-   - `packages/assets/styles/variables.scss`
-   - … (all files from the patch ZIP)
-2. Also add:
-   - `.github/workflows/speakerlauncher-windows.yml`  
-     (from this patch folder)
+- `VITE_CURSEFORGE_API_KEY`: CurseForge Core API key for Discover → CurseForge search and installs.
+- `TAURI_SIGNING_PRIVATE_KEY`: Minisign private key matching the `pubkey` in `apps/app/tauri-release.conf.json`.
 
-**Option B — GitHub Codespaces (browser only)**  
-1. On your fork, click **Code → Codespaces → Create codespace**  
-2. In the browser terminal:
+## Manual build / custom version
 
-```bash
-# Upload or curl the patch, then:
-unzip SpeakerLauncher-patch.zip
-cp -R SpeakerLauncher-patch/apps/* apps/
-cp -R SpeakerLauncher-patch/packages/* packages/
-cp -R SpeakerLauncher-patch/.github/* .github/
-git add -A
-git commit -m "Apply SpeakerLauncher patch + Windows CI"
-git push
-```
-
-### 4. Run the workflow
-1. On your fork: **Actions** tab  
-2. Enable workflows if prompted  
-3. Select **SpeakerLauncher Windows build**  
-4. Click **Run workflow** → **Run workflow**  
-
-### 5. Download the installer
-1. Open the finished run  
-2. Scroll to **Artifacts**  
-3. Download **SpeakerLauncher-Windows**  
-4. Unzip → run `SpeakerLauncher_…_x64-setup.exe`  
-
-## Notes
-
-- **Free tier**: public repos get generous free Actions minutes; private repos have a smaller free quota.  
-- **Signing**: this workflow does **not** code-sign. Windows SmartScreen may warn on first run — click “More info” → “Run anyway”. That’s normal for unsigned personal builds.  
-- **Time**: first build often 30–60 minutes; later builds can be faster with cache.  
-- **Both apps**: SpeakerLauncher uses its own data folder (`%APPDATA%\com.speakerlauncher.SpeakerLauncher`), so it won’t overwrite Modrinth App.
-
-## If the build fails
-
-Open the failed job log and check:
-- `pnpm install` errors → try re-running; lockfile mismatches sometimes need `pnpm install` without `--frozen-lockfile` (the workflow already falls back).  
-- Rust/Tauri errors → paste the error into a chat and we can fix the patch.  
-- “No NSIS exe found” → the bundle path may differ; the log lists found `.exe` files so we can adjust the collect step.
-
-## Trigger without the Actions UI
-
-Push to a branch named `speakerlauncher` or `speakerlauncher-build` after the workflow file is on the repo — the workflow also runs on those pushes.
+1. Open the **Actions** tab → **Build & Release SpeakerLauncher**.
+2. Click **Run workflow**.
+3. Optionally enter a custom SemVer version (e.g. `1.2.0`), or leave it blank to auto-increment.

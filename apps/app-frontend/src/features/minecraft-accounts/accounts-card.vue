@@ -1,7 +1,7 @@
 <template>
 	<div
 		v-if="accounts.length === 0"
-		class="flex flex-col gap-3 bg-button-bg border border-solid border-surface-5 rounded-xl p-3 mt-2"
+		class="card-surface flex flex-col gap-3 bg-button-bg border-surface-5 rounded-xl p-3 mt-2"
 	>
 		<span>{{ formatMessage(messages.notSignedIn) }}</span>
 		<Button type="colored" color="brand" :disabled="loginDisabled" @click="login()">
@@ -12,7 +12,7 @@
 		<div class="flex flex-col gap-2 w-full">
 			<input
 				v-model="offlineUsername"
-				class="w-full rounded-lg border border-solid border-surface-5 bg-bg-primary px-3 py-2 text-sm text-contrast"
+				class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast"
 				:placeholder="formatMessage(messages.offlineUsernamePlaceholder)"
 				maxlength="16"
 				@keyup.enter="loginOffline()"
@@ -24,7 +24,7 @@
 	</div>
 	<Accordion
 		v-else
-		class="w-full mt-2 bg-button-bg border border-solid border-surface-5 rounded-xl overflow-clip"
+		class="card-surface w-full mt-2 bg-button-bg border-surface-5 rounded-xl overflow-clip"
 		button-class="button-base w-full bg-transparent px-3 py-2 border-0 cursor-pointer"
 		:open-by-default="false"
 	>
@@ -94,7 +94,7 @@
 				</Button>
 				<input
 					v-model="offlineUsername"
-					class="w-full rounded-lg border border-solid border-surface-5 bg-bg-primary px-3 py-2 text-sm text-contrast"
+					class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast"
 					:placeholder="formatMessage(messages.offlineUsernamePlaceholder)"
 					maxlength="16"
 					@keyup.enter="loginOffline()"
@@ -134,7 +134,6 @@ import { computed, onUnmounted, ref } from 'vue'
 
 import { useAppEvent } from '@/composables/use-app-event'
 import { handleSevereError } from '@/composables/use-error.js'
-import { trackEvent } from '@/helpers/analytics'
 import {
 	get_default_user,
 	login as login_flow,
@@ -143,9 +142,9 @@ import {
 	set_default_user,
 	users,
 } from '@/helpers/auth'
-import { getPlayerHeadUrl } from '@/helpers/rendering/player-head'
 import type { Skin } from '@/helpers/skins'
 import { get_available_skins } from '@/helpers/skins'
+import { renderSkinHead } from '@/platform/app-lib/skins/commands'
 
 const { formatMessage } = useVIntl()
 const { handleError } = injectNotificationManager()
@@ -159,6 +158,7 @@ type MinecraftCredential = {
 		id: string
 		name: string
 	}
+	access_token?: string
 }
 
 const accounts: Ref<MinecraftCredential[]> = ref([])
@@ -171,17 +171,14 @@ let headRequest = 0
 
 async function updateHeadUrl(skin: Skin | null) {
 	const request = ++headRequest
-	if (equippedHeadUrl.value) URL.revokeObjectURL(equippedHeadUrl.value)
 	equippedHeadUrl.value = undefined
 	if (!skin) return
-	const url = await getPlayerHeadUrl(skin)
-	if (request !== headRequest) URL.revokeObjectURL(url)
-	else equippedHeadUrl.value = url
+	const url = await renderSkinHead(skin)
+	if (request === headRequest) equippedHeadUrl.value = url
 }
 
 onUnmounted(() => {
 	headRequest++
-	if (equippedHeadUrl.value) URL.revokeObjectURL(equippedHeadUrl.value)
 })
 
 async function refreshValues() {
@@ -287,7 +284,6 @@ async function login() {
 		await setAccount(loggedIn)
 	}
 
-	trackEvent('AccountLogIn')
 	loginDisabled.value = false
 }
 
@@ -299,7 +295,6 @@ async function logout(id: string) {
 	} else {
 		emit('change')
 	}
-	trackEvent('AccountLogOut')
 }
 
 useAppEvent('process', async (e) => {

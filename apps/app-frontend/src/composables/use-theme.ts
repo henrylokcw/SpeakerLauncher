@@ -36,7 +36,6 @@ function loadPreferredTheme(): ColorTheme {
 		if (stored && (THEME_OPTIONS as readonly string[]).includes(stored)) {
 			return stored as ColorTheme
 		}
-		// migrate from old key
 		const legacy = window.localStorage.getItem('modrinth-theme')
 		if (legacy && (THEME_OPTIONS as readonly string[]).includes(legacy)) {
 			return legacy as ColorTheme
@@ -77,7 +76,9 @@ function loadAccentPreset(): AccentPresetId {
 		if (stored && ACCENT_PRESETS.some((p) => p.id === stored)) {
 			return stored as AccentPresetId
 		}
-	} catch {}
+	} catch {
+		// ignore
+	}
 	return 'default'
 }
 
@@ -90,7 +91,6 @@ function loadCustomAccent(): string {
 }
 
 const preferred = ref<ColorTheme>(loadPreferredTheme())
-const preview = ref<ColorTheme | null>(null)
 const preferredDark = ref<DarkTheme>(loadPreferredDarkTheme())
 const advancedRendering = ref(true)
 const syncAcrossDevices = ref(false)
@@ -99,9 +99,8 @@ const customAccent = ref<string>(loadCustomAccent())
 const nativeThemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
 const native = ref<NativeTheme>(nativeThemeQuery.matches ? 'dark' : 'light')
 const active = computed<Theme>(() => {
-	const selectedTheme = preview.value ?? preferred.value
-	if (selectedTheme !== 'system') {
-		return selectedTheme
+	if (preferred.value !== 'system') {
+		return preferred.value
 	}
 
 	return native.value === 'light' ? 'light' : preferredDark.value
@@ -112,16 +111,14 @@ const resolvedAccent = computed(() => {
 	if (preset.id === 'custom') {
 		return customAccent.value
 	}
-	const dark = isDarkTheme(active.value)
-	return dark ? preset.dark : preset.light
+	return isDarkTheme(active.value) ? preset.dark : preset.light
 })
 
 nativeThemeQuery.addEventListener('change', (event) => {
 	native.value = event.matches ? 'dark' : 'light'
 })
 
-watch([preferred, preview], ([selectedPreferred, selectedPreview]) => {
-	const selectedTheme = selectedPreview ?? selectedPreferred
+watch(preferred, (selectedTheme) => {
 	if (isDarkTheme(selectedTheme)) {
 		preferredDark.value = selectedTheme
 	}
@@ -132,7 +129,9 @@ watch(
 	(theme) => {
 		try {
 			window.localStorage.setItem(PREFERRED_THEME_KEY, theme)
-		} catch {}
+		} catch {
+			// storage blocked or full
+		}
 	},
 	{ immediate: true },
 )
@@ -140,30 +139,41 @@ watch(
 watch(preferredDark, (theme) => {
 	try {
 		window.localStorage.setItem(PREFERRED_DARK_THEME_KEY, theme)
-	} catch {}
+	} catch {
+		// storage blocked or full
+	}
 })
 
 watch(accentPreset, (v) => {
 	try {
 		window.localStorage.setItem(ACCENT_PRESET_KEY, v)
-	} catch {}
+	} catch {
+		// ignore
+	}
 })
 
 watch(customAccent, (v) => {
 	try {
 		window.localStorage.setItem(ACCENT_CUSTOM_KEY, v)
-	} catch {}
+	} catch {
+		// ignore
+	}
 })
 
 function contrastFor(hex: string): string {
 	const h = hex.replace('#', '')
-	const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h
+	const full =
+		h.length === 3
+			? h
+					.split('')
+					.map((c) => c + c)
+					.join('')
+			: h
 	const n = parseInt(full, 16)
 	if (Number.isNaN(n)) return '#000000'
 	const r = (n >> 16) & 255
 	const g = (n >> 8) & 255
 	const b = n & 255
-	// relative luminance
 	const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
 	return lum > 0.55 ? '#000000' : '#ffffff'
 }
@@ -181,7 +191,6 @@ function applyAccentColor(hex: string) {
 	html.style.setProperty('--color-chip-text-selected', contrast)
 	html.style.setProperty('--color-toggle-bg-selected', hex)
 	html.style.setProperty('--color-toggle-text-selected', contrast)
-	// Sidebar selected nav: force readable label on accent bg
 	html.style.setProperty('--color-text-selected', contrast)
 	html.classList.add('speaker-accent-custom')
 }
@@ -229,7 +238,6 @@ function setCustomAccent(hex: string) {
 
 const theme = reactive({
 	preferred,
-	preview,
 	preferredDark,
 	active,
 	native,

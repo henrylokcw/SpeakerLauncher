@@ -1,4 +1,4 @@
-// Ads system disabled — all functions are no-ops
+// Ads system disabled in SpeakerLauncher — all functions are safe no-ops
 
 export async function init_ads_window(_overrideShown = false) {
 	return
@@ -34,4 +34,8 @@ export async function record_ads_click() {
 
 export async function open_ads_link(_path, _origin) {
 	return
+}
+
+export async function get_ads_debug_state() {
+	return null
 }
